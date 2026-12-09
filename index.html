@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Dashboard WebGIS Kecelakaan Jalur Pantura – Kabupaten Rembang</title>
+
+  <link rel="shortcut icon" type="image/x-icon" href="docs/images/favicon.ico" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="dashboard-body">
+  <div class="dashboard-app">
+    <header class="dashboard-header">
+      <div class="header-title-group">
+        <span class="header-badge" aria-hidden="true">!</span>
+        <div>
+          <h1 class="header-title">Dashboard Pemetaan Kecelakaan Lalu Lintas – Jalur Pantura Kabupaten Rembang</h1>
+          <p class="header-subtitle">Monitoring titik rawan kecelakaan, tingkat fatalitas (EAN), dan rincian kejadian</p>
+        </div>
+      </div>
+      <button id="btnToggleSidebar" class="btn-toggle-sidebar" type="button" aria-label="Buka atau tutup panel informasi" aria-expanded="true">
+        <span class="toggle-icon">&#9776;</span>
+        <span class="toggle-text">Panel Data</span>
+      </button>
+    </header>
+
+    <div class="dashboard-main">
+      <aside id="dashboardSidebar" class="dashboard-sidebar" aria-label="Panel statistik dan filter">
+        <section class="sidebar-section">
+          <h2 class="section-title">Ringkasan Statistik</h2>
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-total">
+              <span class="kpi-label">Jumlah Kejadian</span>
+              <strong id="kpiKejadian" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-md">
+              <span class="kpi-label">Meninggal Dunia (MD)</span>
+              <strong id="kpiMd" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-lb">
+              <span class="kpi-label">Luka Berat (LB)</span>
+              <strong id="kpiLb" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-lr">
+              <span class="kpi-label">Luka Ringan (LR)</span>
+              <strong id="kpiLr" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card kpi-ean kpi-wide">
+              <span class="kpi-label">Total Skor EAN</span>
+              <strong id="kpiEan" class="kpi-value">0</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="sidebar-section">
+          <h2 class="section-title">Filter Kategori Fatalitas</h2>
+          <div id="filterContainer" class="filter-chips" role="group" aria-label="Filter berdasarkan kategori fatalitas"></div>
+        </section>
+
+        <section class="sidebar-section sidebar-list-section">
+          <div class="section-header-row">
+            <h2 class="section-title">Daftar Titik Kecelakaan</h2>
+            <span id="listCountBadge" class="list-count-badge">0 titik</span>
+          </div>
+          <div id="incidentList" class="incident-list"></div>
+        </section>
+      </aside>
+
+      <main class="map-wrapper">
+        <div id="map"></div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const map = L.map('map').setView([-6.704001472110529, 111.34752614982615], 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    const KATEGORI_STYLE = {
+      'Sangat Tinggi (Fatal)': {
+        pinColor: '#b91c1c',
+        badgeBg: '#fee2e2',
+        badgeText: '#991b1b',
+        badgeBorder: '#fca5a5',
+        order: 1
+      },
+      'Tinggi': {
+        pinColor: '#ea580c',
+        badgeBg: '#ffedd5',
+        badgeText: '#9a3412',
+        badgeBorder: '#fdba74',
+        order: 2
+      },
+      'Sedang': {
+        pinColor: '#ca8a04',
+        badgeBg: '#fef9c3',
+        badgeText: '#854d0e',
+        badgeBorder: '#fde047',
+        order: 3
+      },
+      'Ringan': {
+        pinColor: '#0284c7',
+        badgeBg: '#e0f2fe',
+        badgeText: '#075985',
+        badgeBorder: '#7dd3fc',
+        order: 4
+      },
+      'Rendah': {
+        pinColor: '#15803d',
+        badgeBg: '#dcfce7',
+        badgeText: '#166534',
+        badgeBorder: '#86efac',
+        order: 5
+      }
+    };
+
+    const DEFAULT_KATEGORI_STYLE = {
+      pinColor: '#475569',
+      badgeBg: '#f1f5f9',
+      badgeText: '#334155',
+      badgeBorder: '#cbd5e1',
+      order: 99
+    };
+
+    function getKategoriStyle(kategori) {
+      return KATEGORI_STYLE[kategori] || DEFAULT_KATEGORI_STYLE;
+    }
+
+    function buatDangerIcon(kategori) {
+      const { pinColor } = getKategoriStyle(kategori);
+      return L.divIcon({
+        className: 'danger-marker',
+        html: `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 44" width="36" height="44" aria-label="Tanda bahaya ${escapeHtml(kategori)}">
+            <path d="M18 2C9.7 2 3 8.7 3 17c0 10.5 15 25 15 25s15-14.5 15-25C33 8.7 26.3 2 18 2z" fill="${pinColor}" stroke="#ffffff" stroke-width="2"/>
+            <polygon points="18,7 28,25 8,25" fill="#ffeb3b" stroke="#7f0000" stroke-width="1.5" stroke-linejoin="round"/>
+            <rect x="17" y="13" width="2" height="6.5" rx="1" fill="#991b1b"/>
+            <circle cx="18" cy="22" r="1.2" fill="#991b1b"/>
+          </svg>
+        `,
+        iconSize: [36, 44],
+        iconAnchor: [18, 44],
+        popupAnchor: [0, -40]
+      });
+    }
+
+    const titikBahaya = [
+      {
+        koordinat: [-6.631681588024805, 111.53157306175103],
+        judul: 'Jatuh Saat Salip Truk di Jalur Pantura Sluke Rembang, Seorang Pelajar Tewas',
+        waktu: '10 September 2026 • 15:15 WIB',
+        deskripsi: 'Kecelakaan lalu lintas terjadi di Jalan Nasional wilayah Desa Manggar, Kecamatan Sluke, Kabupaten Rembang. Seorang pelajar perempuan berusia 15 tahun tewas dalam kecelakaan tersebut.',
+        gambar: 'https://awsimages.detik.net.id/community/media/visual/2026/09/10/polisi-melakukan-olah-tkp-di-lokasi-kecelakaan-di-jalur-pantura-sluke-kamis-992026-1789054716877_169.jpeg?w=700&q=90',
+        sumber: 'detikcom',
+        link: 'https://www.detik.com/jateng/berita/d-8657732/jatuh-saat-salip-truk-di-jalur-pantura-sluke-rembang-seorang-pelajar-tewas',
+        kecamatan: 'Sluke',
+        md: 1,
+        lb: 0,
+        lr: 0,
+        skor_ean: 12,
+        kategori_fatalitas: 'Sangat Tinggi (Fatal)'
+      },
+      {
+        koordinat: [-6.725651623019728, 111.65658698651472],
+        judul: 'Kabar Duka! Korban Tabrak Lari di Sarang Meninggal Dunia, Sopir Diamankan',
+        waktu: '28 November 2026 • 12:20 WIB',
+        deskripsi: 'Kecelakaan lalu lintas yang melibatkan sebuah mobil putih dan pejalan kaki di jalur Pantura Sarang, Kabupaten Rembang, berujung duka. Korban berinisial MS, 19, akhirnya meninggal dunia setelah menjalani perawatan intensif di RSUD Rembang.',
+        gambar: 'https://cdn-jpr.jawapos.com/images/4/2026/11/28/sempat-kabur-mobil-putih-sempat-kabur-setelah-diduga-menabarak-pejalan-kaki-di-sarang-ucScw.webp',
+        sumber: 'radar kudus',
+        link: 'https://radarkudus.jawapos.com/rembang/2611280017/kabar-duka-korban-tabrak-lari-di-sarang-meninggal-dunia-sopir-diamankan?page=1',
+        kecamatan: 'Sarang',
+        md: 1,
+        lb: 0,
+        lr: 0,
+        skor_ean: 12,
+        kategori_fatalitas: 'Sangat Tinggi (Fatal)'
+      },
+      {
+        koordinat: [-6.680147339930853, 111.45574694001732],
+        judul: 'Ambulans Ringsek Usai Terlibat Laka Beruntun di Pantura Rembang',
+        waktu: '27 Juli 2026 • 11:30 WIB',
+        deskripsi: 'Kecelakaan beruntun yang melibatkan tiga kendaraan terjadi di Jalur Pantura Desa Tasiksono, Kecamatan Lasem, Kabupaten Rembang, Kamis (2/7/2026) sekitar pukul 11.30 WIB. Sebuah truk trailer diduga oleng akibat sopir mengantuk hingga menghantam truk yang parkir di bahu jalan. Tak lama kemudian, sebuah ambulans yang melaju di belakang ikut menabrak bagian belakang trailer.',
+        gambar: 'https://awsimages.detik.net.id/community/media/visual/2026/07/02/dok-polres-rembang-1782994201218_169.jpeg?w=700&q=90',
+        sumber: 'detikcom',
+        link: 'https://www.detik.com/jateng/berita/d-8557387/ambulans-ringsek-usai-terlibat-laka-beruntun-di-pantura-rembang',
+        kecamatan: 'Lasem',
+        md: 0,
+        lb: 0,
+        lr: 1,
+        skor_ean: 1,
+        kategori_fatalitas: 'Ringan'
+      },
+      {
+        koordinat: [-6.69214432663688, 111.41726587427604],
+        judul: 'Adu Banteng Trailer-Tronton di Pantura Rembang Timpa 2 Motor',
+        waktu: '11 Maret 2026 • 16:00 WIB',
+        deskripsi: 'Kecelakaan lalu lintas melibatkan dua truk dan dua sepeda motor terjadi di jalur Pantura wilayah Desa Punjulharjo, Kecamatan Rembang, Kabupaten Rembang, Jawa Tengah. Peristiwa tersebut menyebabkan arus lalu lintas di jalur nasional itu sempat tersendat.',
+        gambar: 'https://awsimages.detik.net.id/community/media/visual/2026/03/11/penampakan-truk-trailer-dan-tronton-usai-adu-banteng-di-jalur-pantura-rembang-rabu-1132026-1773236957778_169.jpeg?w=700&q=90',
+        sumber: 'detikcom',
+        link: 'https://www.detik.com/jateng/berita/d-8395774/adu-banteng-trailer-tronton-di-pantura-rembang-timpa-2-motor',
+        kecamatan: 'Rembang',
+        md: 0,
+        lb: 2,
+        lr: 2,
+        skor_ean: 8,
+        kategori_fatalitas: 'Tinggi'
+      },
+      {
+        koordinat: [-6.701416289925272, 111.24942756172842],
+        judul: 'Laka lantas di timur SPBU Tambak Agung',
+        waktu: '3 Desember 2026',
+        deskripsi: 'kecelakaan di jalur pantura kaliori-rembang, sebelah timur spbu tambak agung',
+        gambar: 'Screenshot 2026-12-09 133011.png',
+        sumber: 'facebook',
+        link: 'https://web.facebook.com/nuzul.fress/videos/kabar-laka-lantas-3-desember-2026telah-terjadi-kecelakaan-di-jalan-pantura-kalio/1166774142555654/?_rdc=1&_rdr#',
+        kecamatan: 'Kaliori',
+        md: 0,
+        lb: 0,
+        lr: 0,
+        skor_ean: 0,
+        kategori_fatalitas: 'Ringan'
+      },
+      {
+        koordinat: [-6.69915552319932, 111.2583124091042],
+        judul: 'KECELAKAAN DUA TRUK DI JALUR PANTURA REMBANG',
+        waktu: '12 Oktober 2026 • 04:50 WIB',
+        deskripsi: 'Kecelakaan dua truk terjadi di Desa Dresi Kulon, Kecamatan Kaliori, Senin (12/10/2026) pukul 04.50 WIB. Tidak ada korban jiwa, kerugian material diperkirakan mencapai Rp20 juta. Polres Rembang telah melakukan penanganan dan penyelidikan lebih lanjut.',
+        gambar: 'Screenshot 2026-12-09 133455.png',
+        sumber: 'instagram',
+        link: 'https://www.instagram.com/reel/DeZQ5VGSRA4/',
+        kecamatan: 'Kaliori',
+        md: 0,
+        lb: 0,
+        lr: 0,
+        skor_ean: 0,
+        kategori_fatalitas: 'Ringan'
+      },
+      {
+        koordinat: [-6.635648012892009, 111.54402663474941],
+        judul: 'Kecelakaan Maut di Pantura Rembang, Pemotor Tewas Usai Tabrak Truk Box',
+        waktu: '8 Oktober 2026 • 06:30 WIB',
+        deskripsi: 'sebelah timur Pelabuhan Tanjung Bonang, tepatnya di ruas jalan Desa Sendangmulyo, Kecamatan Sluke, Kabupaten Rembang.',
+        gambar: 'https://c.inilahjateng.com/2026/10/ee141e4d-fe09-430c-a68a-ea98be071d38-780x470.jpeg.webp',
+        sumber: 'inilahjateng.com',
+        link: 'https://inilahjateng.com/kecelakaan-maut-di-pantura-rembang-pemotor-tewas-usai-tabrak-truk-box/',
+        kecamatan: 'Sluke',
+        md: 1,
+        lb: 0,
+        lr: 0,
+        skor_ean: 12,
+        kategori_fatalitas: 'Sangat Tinggi (Fatal)'
+      },
+      {
+        koordinat: [-6.676313445374642, 111.59578512008923],
+        judul: 'Laka terjadi di Jalan Pantura Desa Plawangan, Kecamatan Kragan, Kabupaten Rembang, Minggu (27/9/2026) sekitar pukul 13.50 WIB',
+        waktu: '27 September 2026 • 13:50 WIB',
+        deskripsi: 'Jalan Pantura Desa Plawangan, Kecamatan Kragan, Kabupaten Rembang',
+        gambar: 'Screenshot 2026-12-09 133744.png',
+        sumber: 'instagram',
+        link: 'https://www.instagram.com/p/Ddz5lJuj4i4/?img_index=1',
+        kecamatan: 'Kragan',
+        md: 0,
+        lb: 0,
+        lr: 1,
+        skor_ean: 1,
+        kategori_fatalitas: 'Ringan'
+      }
+    ];
+
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function buatBadgeFatalitas(kategori) {
+      const style = getKategoriStyle(kategori);
+      return `<span class="fatality-badge" style="background:${style.badgeBg};color:${style.badgeText};border-color:${style.badgeBorder};">${escapeHtml(kategori)}</span>`;
+    }
+
+    function buatKontenPopup(item) {
+      const { judul, waktu, deskripsi, gambar, sumber, link, kategori_fatalitas, kecamatan, md, lb, lr } = item;
+      const gambarHtml = gambar
+        ? `<img class="laka-popup-img" src="${escapeHtml(gambar)}" alt="${escapeHtml(judul)}" onerror="this.style.display='none'" />`
+        : '';
+      const waktuHtml = waktu ? `<div class="laka-popup-time">${escapeHtml(waktu)}</div>` : '';
+      const metaHtml = `
+        <div class="laka-popup-meta">
+          ${buatBadgeFatalitas(kategori_fatalitas)}
+          <span class="laka-popup-kecamatan">Kec. ${escapeHtml(kecamatan)}</span>
+        </div>
+        <div class="laka-popup-korban">Korban: MD ${md} • LB ${lb} • LR ${lr}</div>
+      `;
+      const tautanHtml = link
+        ? `<a class="laka-popup-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Baca selengkapnya di ${escapeHtml(sumber || 'sumber')}</a>`
+        : '';
+
+      return `
+        <div class="laka-popup">
+          ${gambarHtml}
+          ${metaHtml}
+          ${waktuHtml}
+          <h4 class="laka-popup-title"><b>${escapeHtml(judul)}</b></h4>
+          <p class="laka-popup-desc">${escapeHtml(deskripsi)}</p>
+          ${tautanHtml}
+        </div>
+      `;
+    }
+
+    const markerLayer = L.layerGroup().addTo(map);
+    let activeFilter = 'Semua';
+
+    const kpiKejadianEl = document.getElementById('kpiKejadian');
+    const kpiMdEl = document.getElementById('kpiMd');
+    const kpiLbEl = document.getElementById('kpiLb');
+    const kpiLrEl = document.getElementById('kpiLr');
+    const kpiEanEl = document.getElementById('kpiEan');
+    const filterContainerEl = document.getElementById('filterContainer');
+    const incidentListEl = document.getElementById('incidentList');
+    const listCountBadgeEl = document.getElementById('listCountBadge');
+    const sidebarEl = document.getElementById('dashboardSidebar');
+    const toggleBtnEl = document.getElementById('btnToggleSidebar');
+
+    function renderFilterChips() {
+      const counts = titikBahaya.reduce((acc, item) => {
+        acc[item.kategori_fatalitas] = (acc[item.kategori_fatalitas] || 0) + 1;
+        return acc;
+      }, {});
+
+      const uniqueCategories = Object.keys(counts).sort(
+        (a, b) => getKategoriStyle(a).order - getKategoriStyle(b).order
+      );
+
+      const options = ['Semua', ...uniqueCategories];
+      filterContainerEl.innerHTML = '';
+
+      options.forEach((kategori) => {
+        const count = kategori === 'Semua' ? titikBahaya.length : counts[kategori];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `filter-chip${activeFilter === kategori ? ' active' : ''}`;
+
+        if (kategori !== 'Semua') {
+          const style = getKategoriStyle(kategori);
+          const dot = document.createElement('span');
+          dot.className = 'chip-dot';
+          dot.style.backgroundColor = style.pinColor;
+          btn.appendChild(dot);
+        }
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = kategori;
+        btn.appendChild(labelSpan);
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'chip-count';
+        countSpan.textContent = count;
+        btn.appendChild(countSpan);
+
+        btn.addEventListener('click', () => {
+          activeFilter = kategori;
+          renderDashboard();
+        });
+
+        filterContainerEl.appendChild(btn);
+      });
+    }
+
+    function updateKpis(filteredData) {
+      const totals = filteredData.reduce(
+        (acc, item) => {
+          acc.md += item.md || 0;
+          acc.lb += item.lb || 0;
+          acc.lr += item.lr || 0;
+          acc.ean += item.skor_ean || 0;
+          return acc;
+        },
+        { md: 0, lb: 0, lr: 0, ean: 0 }
+      );
+
+      kpiKejadianEl.textContent = filteredData.length;
+      kpiMdEl.textContent = totals.md;
+      kpiLbEl.textContent = totals.lb;
+      kpiLrEl.textContent = totals.lr;
+      kpiEanEl.textContent = totals.ean;
+    }
+
+    function renderDashboard() {
+      const filteredData = activeFilter === 'Semua'
+        ? titikBahaya
+        : titikBahaya.filter((item) => item.kategori_fatalitas === activeFilter);
+
+      renderFilterChips();
+      updateKpis(filteredData);
+
+      markerLayer.clearLayers();
+      incidentListEl.innerHTML = '';
+      listCountBadgeEl.textContent = `${filteredData.length} titik`;
+
+      filteredData.forEach((item) => {
+        const marker = L.marker(item.koordinat, { icon: buatDangerIcon(item.kategori_fatalitas) })
+          .bindPopup(buatKontenPopup(item), { maxWidth: 300 });
+        marker.addTo(markerLayer);
+
+        const cardBtn = document.createElement('button');
+        cardBtn.type = 'button';
+        cardBtn.className = 'incident-item';
+        cardBtn.innerHTML = `
+          <div class="incident-item-top">
+            ${buatBadgeFatalitas(item.kategori_fatalitas)}
+            <span class="incident-kecamatan">Kec. ${escapeHtml(item.kecamatan)}</span>
+          </div>
+          <div class="incident-title">${escapeHtml(item.judul)}</div>
+          <div class="incident-time">${escapeHtml(item.waktu)}</div>
+        `;
+
+        cardBtn.addEventListener('click', () => {
+          document.querySelectorAll('.incident-item.selected').forEach((el) => el.classList.remove('selected'));
+          cardBtn.classList.add('selected');
+
+          if (window.innerWidth <= 768) {
+            sidebarEl.classList.add('collapsed');
+            toggleBtnEl.setAttribute('aria-expanded', 'false');
+            setTimeout(() => map.invalidateSize(), 260);
+          }
+
+          map.flyTo(item.koordinat, 15, { duration: 0.7 });
+          marker.openPopup();
+        });
+
+        incidentListEl.appendChild(cardBtn);
+      });
+    }
+
+    toggleBtnEl.addEventListener('click', () => {
+      const isCollapsed = sidebarEl.classList.toggle('collapsed');
+      toggleBtnEl.setAttribute('aria-expanded', String(!isCollapsed));
+      setTimeout(() => {
+        map.invalidateSize();
+      }, 280);
+    });
+
+    renderDashboard();
+  </script>
+</body>
+</html>
